@@ -45,6 +45,26 @@ final class HoistAwaitTests: XCTestCase {
                        exclude: [.redundantParens])
     }
 
+    func testHoistAwaitWithinIfExpressionBranch() {
+        let input = """
+        let result =
+            if flag {
+                normalize(await load())
+            } else {
+                0
+            }
+        """
+        let output = """
+        let result =
+            if flag {
+                await normalize(load())
+            } else {
+                0
+            }
+        """
+        testFormatting(for: input, output, rule: .hoistAwait, options: FormatOptions(swiftVersion: "5.9"))
+    }
+
     func testHoistAwaitInsideArgument() {
         let input = """
         array.append(contentsOf: try await asyncFunction(param1: param1))
@@ -368,6 +388,41 @@ final class HoistAwaitTests: XCTestCase {
         let value = try await (foo())
         """
         testFormatting(for: input, output, rule: .hoistAwait,
+                       options: FormatOptions(swiftVersion: "5.5"))
+    }
+
+    func testNoHoistAwaitOutOfClosureCaptureList() {
+        let input = """
+        let foo = { [bar = await baz()] in
+            print(bar)
+        }
+        """
+        testFormatting(for: input, rule: .hoistAwait,
+                       options: FormatOptions(swiftVersion: "5.5"))
+    }
+
+    func testHoistAwaitWithinClosureCaptureList() {
+        let input = """
+        let foo = { [bar = quux(await baz())] in
+            print(bar)
+        }
+        """
+        let output = """
+        let foo = { [bar = await quux(baz())] in
+            print(bar)
+        }
+        """
+        testFormatting(for: input, output, rule: .hoistAwait,
+                       options: FormatOptions(swiftVersion: "5.5"))
+    }
+
+    func testNoHoistAwaitOutOfCaptureListOfTrailingClosureAfterMacro() {
+        let input = """
+        await #expect(processExitsWith: .success) { [foo = await bar()] in
+            #expect(foo == 1)
+        }
+        """
+        testFormatting(for: input, rule: .hoistAwait,
                        options: FormatOptions(swiftVersion: "5.5"))
     }
 }

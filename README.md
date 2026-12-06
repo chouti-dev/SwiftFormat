@@ -335,7 +335,7 @@ let package = Package(
     name: "BuildTools",
     platforms: [.macOS(.v10_11)],
     dependencies: [
-        .package(url: "https://github.com/nicklockwood/SwiftFormat", from: "0.64.7"),
+        .package(url: "https://github.com/nicklockwood/SwiftFormat", from: "0.64.8"),
     ],
     targets: [.target(name: "BuildTools", path: "")]
 )
@@ -412,7 +412,7 @@ You can use `SwiftFormat` as a SwiftPM command plugin.
 ```swift
 dependencies: [
     // ...
-    .package(url: "https://github.com/nicklockwood/SwiftFormat", from: "0.64.7"),
+    .package(url: "https://github.com/nicklockwood/SwiftFormat", from: "0.64.8"),
 ]
 ```
 
@@ -636,8 +636,6 @@ The options available in SwiftFormat can be displayed using the `--options` comm
 Rules are configured by adding `--[option_name] [value]` to your command-line arguments, or by creating a `.swiftformat` [config file](#config-file) and placing it in your project directory.
 
 A given option may affect multiple rules. Use `--rule-info [rule_name]` command for details about which options affect a given rule, or see the [rules documentation](https://swiftformat.info/rules).
-
-To split comma-delimited cases in single-line enums into one `case` per line, enable `wrapEnumCases` and set `--wrap-single-line-enum-cases true`. This option defaults to `false`, preserving single-line enums, and respects the `--wrap-enum-cases` setting. Case declarations with attributes or the `indirect` modifier are preserved to avoid changing their meaning.
 
 You can configure options for specific files or code ranges by using `swiftformat:options` directive in comments inside your Swift file. To temporarily set one or more options inside a source file, use:
 
@@ -910,6 +908,13 @@ $ swiftformat --lint --lenient path/to/project
 By default, `--lint` will only report lines that require formatting, but you can use the additional `--verbose` flag to display additional info about which files were checked, even if there were no changes needed.
 
 If you would prefer not to see a warning for each and every formatting change, you can use the `--quiet` flag to suppress all output except errors.
+
+Lint warnings, and the `json` and `xml` reports, list each file by its absolute path. Use the `--relative-paths` flag to list paths relative to the current directory instead, which keeps CI logs and checked-in reports the same on every machine:
+
+```bash
+$ swiftformat --lint --relative-paths Sources
+Sources/Foo.swift:12:1: error: (emptyBraces) Remove whitespace inside empty braces.
+```
 
 SwiftFormat colors its warnings and errors when they are written to a terminal. Use `--color always` to keep the colors when the output is piped or captured, for example in a CI log, or `--color never` to turn them off.
 

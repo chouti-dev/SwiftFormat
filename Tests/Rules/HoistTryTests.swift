@@ -55,6 +55,42 @@ final class HoistTryTests: XCTestCase {
         testFormatting(for: input, output, rule: .hoistTry)
     }
 
+    func testPreserveTryInIfExpressionBranches() {
+        let input = """
+        let end =
+            if fullCircle {
+                2 * Double.pi
+            } else if ellipse {
+                try record.number(42, default: 2 * .pi)
+            } else {
+                try record.number(51) * .pi / 180
+            }
+        """
+        testFormatting(for: input, rule: .hoistTry, options: FormatOptions(swiftVersion: "5.9"))
+    }
+
+    func testHoistTryWithinSwitchExpressionBranch() {
+        let input = """
+        let result =
+            switch flag {
+            case true:
+                normalize(try load())
+            case false:
+                0
+            }
+        """
+        let output = """
+        let result =
+            switch flag {
+            case true:
+                try normalize(load())
+            case false:
+                0
+            }
+        """
+        testFormatting(for: input, output, rule: .hoistTry, options: FormatOptions(swiftVersion: "5.9"))
+    }
+
     func testHoistTryInDeclarationWithValueOnNextLine() {
         let input = """
         let foo =
@@ -701,5 +737,37 @@ final class HoistTryTests: XCTestCase {
         } while try (check())
         """
         testFormatting(for: input, output, rule: .hoistTry)
+    }
+
+    func testNoHoistTryOutOfClosureCaptureList() {
+        let input = """
+        let foo = { [bar = try baz()] in
+            print(bar)
+        }
+        """
+        testFormatting(for: input, rule: .hoistTry)
+    }
+
+    func testHoistTryWithinClosureCaptureList() {
+        let input = """
+        let foo = { [bar = quux(try baz())] in
+            print(bar)
+        }
+        """
+        let output = """
+        let foo = { [bar = try quux(baz())] in
+            print(bar)
+        }
+        """
+        testFormatting(for: input, output, rule: .hoistTry)
+    }
+
+    func testNoHoistTryOutOfCaptureListOfTrailingClosureAfterMacro() {
+        let input = """
+        await #expect(processExitsWith: .success) { [foo = try bar()] in
+            #expect(foo == 1)
+        }
+        """
+        testFormatting(for: input, rule: .hoistTry)
     }
 }

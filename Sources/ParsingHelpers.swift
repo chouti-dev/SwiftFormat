@@ -38,6 +38,16 @@ public extension Formatter {
         return index
     }
 
+    /// Whether or not the index is on an `#if` or `#elseif` line, whose condition can't be wrapped
+    func isInConditionalCompilationDirective(at index: Int) -> Bool {
+        switch token(at: startOfLine(at: index, excludingIndent: true)) {
+        case .startOfScope("#if")?, .keyword("#elseif")?:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Whether or not the two indices represent tokens on the same line
     func onSameLine(_ lhs: Int, _ rhs: Int) -> Bool {
         startOfLine(at: lhs) == startOfLine(at: rhs)
@@ -785,6 +795,9 @@ extension Formatter {
                 prev = index(of: .nonSpaceOrCommentOrLinebreak, before: startOfScope) ?? prev
             }
             switch tokens[prev] {
+            case let token where token.isMacro:
+                // Trailing closure of a macro with arguments, e.g. `#m(x) { ... }`
+                return true
             case .identifier:
                 prevIndex = prev
             case .operator("?", .postfix), .operator("!", .postfix):
@@ -802,6 +815,9 @@ extension Formatter {
                 guard let startIndex = index(of: .startOfScope("<"), before: prev) else {
                     fatalError("Expected <", at: prev - 1)
                     return false
+                }
+                if last(.nonSpaceOrComment, before: startIndex)?.isMacro == true {
+                    return true
                 }
                 guard let prevIndex = index(of: .nonSpaceOrComment, before: startIndex, if: {
                     $0.isIdentifier
@@ -860,6 +876,9 @@ extension Formatter {
             default:
                 return true
             }
+        case let token where token.isMacro:
+            // Trailing closure of a macro without arguments, e.g. `#m { ... }`
+            return true
         case .keyword, .endOfScope("]"), .endOfScope(">"):
             return false
         default:
@@ -2646,9 +2665,15 @@ extension Formatter {
                    let endOfBody = self.index(of: .nonSpace, before: endOfScope),
                    startOfBody <= endOfBody
                 {
-                    body = parseDeclarations(in: Range(startOfBody ... endOfBody))
+                    body = parseDeclarations(
+                        in: Range(startOfBody ... endOfBody),
+                        _useForEachToken: _useForEachToken
+                    )
                 } else {
-                    body = parseDeclarations(in: (bodyOpenBrace + 1) ..< endOfScope)
+                    body = parseDeclarations(
+                        in: (bodyOpenBrace + 1) ..< endOfScope,
+                        _useForEachToken: _useForEachToken
+                    )
                 }
 
                 return TypeDeclaration(
@@ -2670,9 +2695,15 @@ extension Formatter {
                    let endOfBody = self.index(of: .nonSpace, before: endOfScope),
                    startOfBody <= endOfBody
                 {
-                    body = parseDeclarations(in: Range(startOfBody ... endOfBody))
+                    body = parseDeclarations(
+                        in: Range(startOfBody ... endOfBody),
+                        _useForEachToken: _useForEachToken
+                    )
                 } else {
-                    body = parseDeclarations(in: (endOfLine(at: declaration.keywordIndex) + 1) ..< endOfScope)
+                    body = parseDeclarations(
+                        in: (endOfLine(at: declaration.keywordIndex) + 1) ..< endOfScope,
+                        _useForEachToken: _useForEachToken
+                    )
                 }
 
                 return ConditionalCompilationDeclaration(
@@ -3872,15 +3903,6 @@ extension Formatter {
             if tokens[currentIndex] == .endOfScope("}") {
                 unpairedEndScopeCount += 1
             } else if tokens[currentIndex] == .startOfScope("{") {
-                // If we find a closure or conditional statement that contains the index we're checking,
-                // we know the inner code is local.
-                if let endOfScope = endOfScope(at: currentIndex),
-                   (currentIndex ... endOfScope).contains(i),
-                   isStartOfClosureOrFunctionBody(at: currentIndex) || isConditionalStatement(at: currentIndex)
-                {
-                    return (nil, .local)
-                }
-
                 if unpairedEndScopeCount == 0 {
                     startOfScope = currentIndex
                 } else {
@@ -4234,10 +4256,10 @@ extension Formatter {
             currentIndex = funcNameIndex
         }
 
-        // If this is a failable initializer (`init?`), skip over the ? token
+        // If this is a failable initializer (`init?` or `init!`), skip the unwrap token
         if tokens[keywordIndex] == .keyword("init"),
            let nextToken = index(of: .nonSpaceOrCommentOrLinebreak, after: keywordIndex),
-           tokens[nextToken] == .operator("?", .postfix)
+           tokens[nextToken].isUnwrapOperator
         {
             currentIndex = nextToken
         }

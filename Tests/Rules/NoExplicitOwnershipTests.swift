@@ -62,6 +62,135 @@ final class NoExplicitOwnershipTests: XCTestCase {
         testFormatting(for: input, output, rule: .noExplicitOwnership)
     }
 
+    func testDoesntRemoveOwnershipKeywordsFromNoncopyableType() {
+        let input = """
+        struct Foo: Sendable, ~Copyable {
+            var bar: Bar?
+
+            consuming func take() -> Bar? {
+                bar.take()
+            }
+
+            borrowing func peek() -> Bar? {
+                bar
+            }
+        }
+
+        func baz(_ foo: consuming Foo, quux: borrowing Foo?) {}
+        """
+
+        let output = """
+        struct Foo: Sendable, ~Copyable {
+            var bar: Bar?
+
+            consuming func take() -> Bar? {
+                bar.take()
+            }
+
+            func peek() -> Bar? {
+                bar
+            }
+        }
+
+        func baz(_ foo: consuming Foo, quux: borrowing Foo?) {}
+        """
+
+        testFormatting(for: input, output, rule: .noExplicitOwnership,
+                       exclude: [.unusedArguments, .redundantSendable])
+    }
+
+    func testDoesntRemoveOwnershipKeywordsFromNoncopyableGenericParameter() {
+        let input = """
+        struct Box<Value: ~Copyable>: ~Copyable {
+            var value: Value
+
+            init(value: consuming Value) {
+                self.value = value
+            }
+        }
+
+        func foo<T: ~Copyable>(_ value: consuming T) -> T {
+            value
+        }
+
+        func bar<U>(_ value: borrowing U) -> Int where U: ~Copyable {
+            0
+        }
+
+        protocol Baz {
+            associatedtype Element: ~Copyable
+            func quux(_ element: consuming Element)
+        }
+        """
+
+        testFormatting(for: input, rule: .noExplicitOwnership,
+                       exclude: [.unusedArguments, .simplifyGenericConstraints])
+    }
+
+    func testDoesntRemoveConsumingFromMethodWithNoncopyableSelf() {
+        let input = """
+        extension Foo where Self: ~Copyable {
+            consuming func bar() -> Self {
+                self
+            }
+
+            borrowing func baz() {}
+        }
+        """
+
+        let output = """
+        extension Foo where Self: ~Copyable {
+            consuming func bar() -> Self {
+                self
+            }
+
+            func baz() {}
+        }
+        """
+
+        testFormatting(for: input, output, rule: .noExplicitOwnership)
+    }
+
+    func testDoesntRemoveOwnershipKeywordsFromSelfParameterOfNoncopyableType() {
+        let input = """
+        extension RigidArray where Element: ~Copyable {
+            public func isTriviallyIdentical(to other: borrowing Self) -> Bool {
+                _count == other._count
+            }
+
+            public static func == (left: borrowing Self, right: borrowing Self) -> Bool {
+                left.span == right.span
+            }
+        }
+
+        extension Array {
+            func isIdentical(to other: borrowing Self) -> Bool {
+                count == other.count
+            }
+        }
+        """
+
+        let output = """
+        extension RigidArray where Element: ~Copyable {
+            public func isTriviallyIdentical(to other: borrowing Self) -> Bool {
+                _count == other._count
+            }
+
+            public static func == (left: borrowing Self, right: borrowing Self) -> Bool {
+                left.span == right.span
+            }
+        }
+
+        extension Array {
+            func isIdentical(to other: Self) -> Bool {
+                count == other.count
+            }
+        }
+        """
+
+        testFormatting(for: input, output, rule: .noExplicitOwnership)
+    }
+
     func testDoesntRemoveEnumCasesNamedConsumingOrBorrowing() {
         let input = """
         enum Ownership {

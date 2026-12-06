@@ -548,6 +548,7 @@ extension _Descriptors {
             languageMode,
             markdownFiles,
             unknownOptions,
+            timeout,
         ]
     }
 
@@ -712,6 +713,18 @@ struct _Descriptors {
         displayName: "Wrap Typealiases",
         help: "Typealias wrapping:",
         keyPath: \.wrapTypealiases
+    )
+    let wrapGenericRequirements = OptionDescriptor(
+        argumentName: "wrap-generic-requirements",
+        displayName: "Wrap Generic Requirements",
+        help: "Generic where clause requirement wrapping:",
+        keyPath: \.wrapGenericRequirements
+    )
+    let wrapWhereClause = OptionDescriptor(
+        argumentName: "wrap-where-clause",
+        displayName: "Wrap Where Clause",
+        help: "Generic where clause keyword wrapping:",
+        keyPath: \.wrapWhereClause
     )
     let wrapReturnType = OptionDescriptor(
         argumentName: "wrap-return-type",
@@ -1725,6 +1738,15 @@ struct _Descriptors {
         displayName: "Unknown Options",
         help: "Unknown rules or options:",
         keyPath: \.unknownOptions
+    )
+    let timeout = OptionDescriptor(
+        argumentName: "timeout",
+        displayName: "Rule Timeout",
+        help: "Base rule timeout in seconds (default 1). The base plus 1ms per token is doubled.",
+        keyPath: \.timeout,
+        type: .text,
+        fromArgument: { Double($0).flatMap { $0 > 0 && $0.isFinite ? $0 : nil } },
+        toArgument: { Int(exactly: $0).map(String.init) ?? String($0) }
     )
 
     // MARK: - DEPRECATED

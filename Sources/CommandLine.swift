@@ -227,6 +227,7 @@ func printHelp(as type: CLI.OutputType) {
     --swift-version    \(stripMarkdown(Descriptors.swiftVersion.help))
     --language-mode    \(stripMarkdown(Descriptors.languageMode.help))
     --unknown-options  \(stripMarkdown(Descriptors.unknownOptions.help))
+    --timeout          \(stripMarkdown(Descriptors.timeout.help))
     --min-version      The minimum SwiftFormat version to be used for these files
     --cache            Path to cache file, or "clear" or "ignore" the default cache
     --snapshot         Path to snapshot file (defaults to .swiftformat-snapshot)
@@ -234,8 +235,11 @@ func printHelp(as type: CLI.OutputType) {
     --lint             Return an error for unformatted input, and list violations
     --report           Path to a file where --lint output should be written
     --reporter         Report format: \(Reporters.help)
+    --relative-paths   Report file paths relative to the current directory
     --lenient          Suppress errors for unformatted code in --lint mode
     --strict           Emit errors for unformatted code when formatting
+    --max-concurrent-files
+                       Maximum number of files to format concurrently (default: automatic)
     --verbose          Display detailed formatting output and warnings/errors
     --quiet            Disables non-critical output messages and warnings
     --color            Colored output: "auto" (default), "always" or "never"
@@ -464,6 +468,15 @@ func processArguments(_ args: [String], environment: [String: String] = [:], in 
         // Verbose
         verbose = (args["verbose"] != nil)
 
+        // Max concurrent files
+        var maxConcurrentFiles: Int?
+        if let value = args["max-concurrent-files"] {
+            guard let count = Int(value), count > 0 else {
+                throw FormatError.options("--max-concurrent-files option expects a positive integer")
+            }
+            maxConcurrentFiles = count
+        }
+
         // Lenient
         lenient = (args["lenient"] != nil)
 
@@ -480,9 +493,13 @@ func processArguments(_ args: [String], environment: [String: String] = [:], in 
         let printTokens = args["output-tokens"] != nil
 
         // Warnings
-        for warning in warningsForArguments(args) {
+        for warning in warningsForArguments(args, ignoreUnusedOptions: true) {
             print("warning: \(warning)", as: .warning)
         }
+
+        // A config file may enable rules, so options that have no effect are only
+        // reported once the config for each file has been applied
+        let commandLineOptions = args
 
         // add args to environment
         let environment = environment.merging(args) { lhs, _ in lhs }
@@ -663,6 +680,7 @@ func processArguments(_ args: [String], environment: [String: String] = [:], in 
         try addInputPaths(for: "strict")
         try addInputPaths(for: "dry-run")
         try addInputPaths(for: "lint")
+        try addInputPaths(for: "relative-paths")
         try addInputPaths(for: "infer-options")
 
         // Output path
@@ -879,6 +897,12 @@ func processArguments(_ args: [String], environment: [String: String] = [:], in 
                         options.formatOptions?.fileInfo = fileInfo
                         try options.addFilterArguments(path: stdinURL.path, source: input, logger: logger)
                     }
+                    for warning in unusedOptionWarnings(
+                        for: commandLineOptions,
+                        enabledRules: options.rules ?? defaultRules
+                    ) {
+                        print("warning: \(warning)", as: .warning)
+                    }
                     let outputTokens = try applyRules(
                         input, options: options, lineRange: lineRange,
                         verbose: verbose, lint: lint, reporter: reporter, logger: logger
@@ -968,8 +992,10 @@ func processArguments(_ args: [String], environment: [String: String] = [:], in 
                                                   andWriteToOutput: outputURL,
                                                   options: options,
                                                   overrides: overrides,
+                                                  commandLineOptions: commandLineOptions,
                                                   lineRange: lineRange,
                                                   verbose: verbose,
+                                                  maxConcurrentFiles: maxConcurrentFiles,
                                                   dryrun: dryrun,
                                                   lint: lint,
                                                   lenient: lenient,
@@ -1150,8 +1176,10 @@ func processInput(_ inputURLs: [URL],
                   andWriteToOutput outputURL: URL?,
                   options: Options,
                   overrides: [String: String],
+                  commandLineOptions: [String: String] = [:],
                   lineRange: ClosedRange<Int>?,
                   verbose: Bool,
+                  maxConcurrentFiles: Int? = nil,
                   dryrun: Bool,
                   lint: Bool,
                   lenient _: Bool,
@@ -1173,6 +1201,7 @@ func processInput(_ inputURLs: [URL],
             withInputURLs: inputURLs,
             options: options,
             concurrent: !verbose,
+            maxConcurrentFiles: maxConcurrentFiles,
             logger: logger
         ) { inputURL, _, _ in
             { inputFileURLs.append(inputURL.standardizedFileURL) }
@@ -1181,8 +1210,12 @@ func processInput(_ inputURLs: [URL],
             return ((0, 0, 0, 0), discoveryErrors)
         }
         var discoveredSnapshotURLs = Set<URL>()
+        // Inputs in the same directory encounter the same snapshots, so each directory is only searched once.
+        var encounteredURLsByDirectory = [URL: [URL]]()
         for inputURL in inputFileURLs {
-            let encounteredURLs = encounteredSnapshotURLs(for: inputURL)
+            let directory = inputURL.deletingLastPathComponent()
+            let encounteredURLs = encounteredURLsByDirectory[directory] ?? encounteredSnapshotURLs(for: inputURL)
+            encounteredURLsByDirectory[directory] = encounteredURLs
             discoveredSnapshotURLs.formUnion(encounteredURLs)
             if let snapshotURL = encounteredURLs.first ?? defaultURL?.standardizedFileURL {
                 snapshotURLByInputURL[inputURL] = snapshotURL
@@ -1210,12 +1243,25 @@ func processInput(_ inputURLs: [URL],
     // Load cache
     let cacheDirectory = cacheURL?.deletingLastPathComponent().absoluteURL
     var cache: [String: String]?
+    var cacheIsDirty = false
     if let cacheURL {
-        if let data = try? Data(contentsOf: cacheURL) {
-            cache = try? JSONDecoder().decode([String: String].self, from: data)
+        if let data = try? Data(contentsOf: cacheURL),
+           let decodedCache = try? JSONDecoder().decode([String: String].self, from: data)
+        {
+            cache = decodedCache
+        } else {
+            cache = [:]
+            cacheIsDirty = true
         }
-        cache = cache ?? [:]
     }
+
+    func updateCache(_ value: String?, for key: String) {
+        if cache?[key] != value {
+            cache?[key] = value
+            cacheIsDirty = true
+        }
+    }
+
     // Logging skipped files
     var outputFlags: OutputFlags = (0, 0, 0, 0)
     let skippedHandler: FileEnumerationHandler? = verbose ? { inputURL, _, _ in
@@ -1228,9 +1274,7 @@ func processInput(_ inputURLs: [URL],
     // Swift version
     var shownWarnings = Set<String>()
     var showedConfigurationWarnings = false
-    func showConfigurationWarnings(_ options: Options) {
-        let arguments = argumentsFor(options, excludingDefaults: true)
-        let warnings = warningsForArguments(arguments, ignoreUnusedOptions: true)
+    func showConfigurationWarnings(_ warnings: [String], options: Options) {
         for warning in warnings where !shownWarnings.contains(warning) {
             shownWarnings.insert(warning)
             print("warning: \(warning)", as: .warning)
@@ -1319,6 +1363,10 @@ func processInput(_ inputURLs: [URL],
         // Override options
         var options = try applyOverrides(to: options, for: inputURL)
         try options.addFilterArguments(path: inputURL.path, source: input, logger: logger)
+        // Compute warnings before the serial completion handlers.
+        let configurationWarnings = warningsForArguments(
+            argumentsFor(options, excludingDefaults: true), ignoreUnusedOptions: true
+        ) + unusedOptionWarnings(for: commandLineOptions, enabledRules: options.rules ?? defaultRules)
         let formatOptions = options.formatOptions ?? .default
         let range = lineRange.map { "\($0.lowerBound),\($0.upperBound);" } ?? ""
         // Check cache
@@ -1454,7 +1502,7 @@ func processInput(_ inputURLs: [URL],
                         outputFlags.filesChecked += 1
                         outputFlags.filesFailed += 1
                         outputFlags.filesWritten += 1
-                        showConfigurationWarnings(options)
+                        showConfigurationWarnings(configurationWarnings, options: options)
                     }
                 }
             } else if outputURL != inputURL, (try? String(contentsOf: outputURL)) != output {
@@ -1471,15 +1519,15 @@ func processInput(_ inputURLs: [URL],
                 // No changes needed
                 return {
                     outputFlags.filesChecked += 1
-                    cache?[cacheKey] = cacheValue
-                    showConfigurationWarnings(options)
+                    updateCache(cacheValue, for: cacheKey)
+                    showConfigurationWarnings(configurationWarnings, options: options)
                 }
             }
             if dryrun {
                 return {
                     outputFlags.filesChecked += 1
                     outputFlags.filesFailed += 1
-                    showConfigurationWarnings(options)
+                    showConfigurationWarnings(configurationWarnings, options: options)
                 }
             } else {
                 if verbose {
@@ -1490,8 +1538,8 @@ func processInput(_ inputURLs: [URL],
                     outputFlags.filesChecked += 1
                     outputFlags.filesFailed += 1
                     outputFlags.filesWritten += 1
-                    cache?[cacheKey] = cacheValue
-                    showConfigurationWarnings(options)
+                    updateCache(cacheValue, for: cacheKey)
+                    showConfigurationWarnings(configurationWarnings, options: options)
                 }
             }
         } catch {
@@ -1504,7 +1552,7 @@ func processInput(_ inputURLs: [URL],
             }
             return {
                 outputFlags.filesChecked += 1
-                showConfigurationWarnings(options)
+                showConfigurationWarnings(configurationWarnings, options: options)
                 switch error {
                 case let FormatError.parsing(message):
                     if let range = message.range(of: ". Valid options") ?? message.range(of: ". Did you mean") {
@@ -1526,6 +1574,7 @@ func processInput(_ inputURLs: [URL],
         outputURL: outputURL,
         options: options,
         concurrent: !verbose,
+        maxConcurrentFiles: maxConcurrentFiles,
         logger: logger,
         skipped: skippedHandler,
         handler: fileHandler
@@ -1550,7 +1599,7 @@ func processInput(_ inputURLs: [URL],
         }
     }
     // Save cache
-    if outputFlags.filesChecked > 0, let cache, let cacheURL, let cacheDirectory {
+    if outputFlags.filesChecked > 0, cacheIsDirty, let cache, let cacheURL, let cacheDirectory {
         do {
             let data = try JSONEncoder().encode(cache)
             try data.write(to: cacheURL, options: .atomic)

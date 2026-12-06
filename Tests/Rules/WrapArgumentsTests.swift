@@ -2017,6 +2017,228 @@ final class WrapArgumentsTests: XCTestCase {
         testFormatting(for: input, output, rule: .wrapArguments, options: options, exclude: [.sortTypealiases])
     }
 
+    // MARK: - wrapGenericRequirements
+
+    func testWrapArguments_genericRequirements_preservedByDefault() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        testFormatting(for: input, rule: .wrapArguments)
+    }
+
+    func testWrapArguments_genericRequirements_beforeFirst_wrappedInconsistently() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where
+            Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_genericRequirements_afterFirst_wrappedInconsistently() {
+        let input = """
+        extension Foo: Equatable where
+            Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .afterFirst)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_genericRequirements_shorterThanMaxWidth() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst, maxWidth: 100)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_genericRequirements_longerThanListWrapThreshold() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where
+            Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst, maxWidth: 100, listWrapThreshold: 40)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_genericRequirements_beforeFirst_preservesGroupedRequirements() {
+        let input = """
+        extension Foo: Equatable where
+            Bar: Baaz, Quux: Quuz,
+            Bar.Foo: Baaz, Quux.Foo: Baaz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_genericRequirements_beforeFirst_withoutPartialWrapping() {
+        let input = """
+        extension Foo: Equatable where
+            Bar: Baaz, Quux: Quuz,
+            Bar.Foo: Baaz, Quux.Foo: Baaz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where
+            Bar: Baaz,
+            Quux: Quuz,
+            Bar.Foo: Baaz,
+            Quux.Foo: Baaz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst, allowPartialWrapping: false)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_genericRequirements_afterFirst_preservesGroupedRequirements() {
+        let input = """
+        extension Foo: Equatable where
+            Bar: Baaz, Quux: Quuz,
+            Bar.Foo: Baaz, Quux.Foo: Baaz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where Bar: Baaz, Quux: Quuz,
+            Bar.Foo: Baaz, Quux.Foo: Baaz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .afterFirst)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    // MARK: - wrapWhereClause
+
+    func testWrapArguments_whereClause_ifMultiline() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable
+            where Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapWhereClause: .ifMultiline)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_whereClause_ifMultiline_singleLineDeclaration() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapWhereClause: .ifMultiline)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_whereClause_ifMultiline_multilineFunctionSignature() {
+        let input = """
+        func foo<T: Sequence>(
+            bar: T,
+            baaz: T
+        ) -> Quux where T.Element: Equatable {
+            Quux(bar, baaz)
+        }
+        """
+
+        let output = """
+        func foo<T: Sequence>(
+            bar: T,
+            baaz: T
+        ) -> Quux
+            where T.Element: Equatable
+        {
+            Quux(bar, baaz)
+        }
+        """
+
+        let options = FormatOptions(wrapWhereClause: .ifMultiline)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .wrapMultilineStatementBraces], options: options)
+    }
+
+    func testWrapArguments_whereClause_ifMultiline_genericRequirementsBeforeFirst() {
+        let input = """
+        extension Foo: Equatable where Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable
+            where
+            Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst, wrapWhereClause: .ifMultiline)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_whereClause_never() {
+        let input = """
+        extension Foo: Equatable
+            where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapWhereClause: .never)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_whereClause_never_longerThanMaxWidth() {
+        let input = """
+        extension Foo: Equatable
+            where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapWhereClause: .never, maxWidth: 50)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArguments_whereClause_never_genericRequirementsBeforeFirst_longerThanMaxWidth() {
+        let input = """
+        extension Foo: Equatable
+            where Bar: Baaz, Quux: Quuz {}
+        """
+
+        let output = """
+        extension Foo: Equatable where
+            Bar: Baaz,
+            Quux: Quuz {}
+        """
+
+        let options = FormatOptions(wrapGenericRequirements: .beforeFirst, wrapWhereClause: .never, maxWidth: 50)
+        testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
     // MARK: - -return wrap-if-multiline
 
     func testWrapReturnOnMultilineFunctionDeclaration() {
@@ -3343,6 +3565,97 @@ final class WrapArgumentsTests: XCTestCase {
         )
     }
 
+    func testWrapConditionsAfterFirstGuardElseAfterMultilineCondition() {
+        let input = """
+        func foo() {
+            guard
+                let value = validated(
+                    token,
+                    limit: 64
+                )
+            else {
+                return
+            }
+        }
+        """
+        let output = """
+        func foo() {
+            guard let value = validated(
+                token,
+                limit: 64
+            )
+            else {
+                return
+            }
+        }
+        """
+        testFormatting(
+            for: input, output, rule: .wrapArguments,
+            options: FormatOptions(wrapConditions: .afterFirst)
+        )
+    }
+
+    func testWrapConditionsAfterFirstIfBraceAfterMultilineCondition() {
+        let input = """
+        func foo() {
+            if
+                let value = validated(
+                    token,
+                    limit: 64
+                )
+            {
+                print(value)
+            }
+        }
+        """
+        let output = """
+        func foo() {
+            if let value = validated(
+                token,
+                limit: 64
+            )
+            {
+                print(value)
+            }
+        }
+        """
+        testFormatting(
+            for: input, output, rule: .wrapArguments,
+            options: FormatOptions(wrapConditions: .afterFirst),
+            exclude: [.braces]
+        )
+    }
+
+    func testWrapConditionsAfterFirstGuardElseAfterConditionsOnOneLine() {
+        let input = """
+        func foo() {
+            guard
+                isEnabled, let value = validated(
+                    token,
+                    limit: 64
+                )
+            else {
+                return
+            }
+        }
+        """
+        let output = """
+        func foo() {
+            guard isEnabled, let value = validated(
+                token,
+                limit: 64
+            )
+            else {
+                return
+            }
+        }
+        """
+        testFormatting(
+            for: input, output, rule: .wrapArguments,
+            options: FormatOptions(wrapConditions: .afterFirst)
+        )
+    }
+
     func testWrapPartiallyWrappedFunctionCall() {
         let input = """
         func foo(
@@ -3459,14 +3772,21 @@ final class WrapArgumentsTests: XCTestCase {
         testFormatting(for: input, output, rule: .wrapArguments, options: FormatOptions(wrapArguments: .beforeFirst, allowPartialWrapping: false))
     }
 
-    func testWrapArgumentsBeforeFirstDoesntWrapClosingParenIfFirstArgumentNotWrapped() {
+    func testWrapArgumentsBeforeFirstWrapsSingleMultilineArgumentWithBalancedClosingParen() {
         let input = """
         return .tuple(string
             .split { $0.isNewline }
             .map { .string("\\($0)") })
         """
+        let output = """
+        return .tuple(
+            string
+                .split { $0.isNewline }
+                .map { .string("\\($0)") }
+        )
+        """
 
-        testFormatting(for: input, rule: .wrapArguments, options: FormatOptions(
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: FormatOptions(
             wrapArguments: .beforeFirst, closingParenPosition: .balanced, maxWidth: 1000
         ))
     }
@@ -3595,5 +3915,544 @@ final class WrapArgumentsTests: XCTestCase {
         """
         let options = FormatOptions(wrapParameters: .beforeFirst, maxWidth: 100, listWrapThreshold: 200)
         testFormatting(for: input, output, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstWithMultilineTernaryArgumentInChain() {
+        let input = """
+        Text("Hello")
+            .accessibilityLabel(state.isLoading
+                ? Strings.Home.loadingLabel
+                : Strings.Home.loadedLabel)
+            .onTapGesture { event in
+                store.handle(.tap(event))
+            }
+        """
+        let output = """
+        Text("Hello")
+            .accessibilityLabel(
+                state.isLoading
+                    ? Strings.Home.loadingLabel
+                    : Strings.Home.loadedLabel
+            )
+            .onTapGesture { event in
+                store.handle(.tap(event))
+            }
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, wrapTernaryOperators: .beforeOperators)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options)
+    }
+
+    func testWrapParametersBeforeFirstWrapsSingleMultilineParameter() {
+        let input = """
+        func functionName(bar: Bar = .default
+            .with(baz)) {
+            print(bar)
+        }
+        """
+        let output = """
+        func functionName(
+            bar: Bar = .default
+                .with(baz)
+        ) {
+            print(bar)
+        }
+        """
+        let options = FormatOptions(wrapParameters: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstWrapsSingleMultilineStringFollowedByChainWithIndentStrings() {
+        let input = #"""
+        foo.bar.baaz("""
+            abc
+            """)
+        .quux()
+
+        foo.bar.baaz("""
+            abc
+            """).quux()
+        """#
+        let output = #"""
+        foo.bar.baaz(
+            """
+            abc
+            """
+        )
+        .quux()
+
+        foo.bar.baaz(
+            """
+            abc
+            """
+        ).quux()
+        """#
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, indentStrings: true)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options,
+                       exclude: [.wrapMultilineFunctionChains])
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleMultilineStringWithIndentStrings() {
+        let input = #"""
+        foo.bar.baaz("""
+            abc
+            """)
+        """#
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, indentStrings: true)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleMultilineStringWithoutIndentStrings() {
+        let input = #"""
+        foo.bar.baaz("""
+        abc
+        """)
+        """#
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapCollectionsBeforeFirstWrapsSingleMultilineElement() {
+        let input = """
+        let foo = [bar
+            .baz()
+            .quux()]
+        """
+        let output = """
+        let foo = [
+            bar
+                .baz()
+                .quux(),
+        ]
+        """
+        let options = FormatOptions(wrapCollections: .beforeFirst)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent, .trailingCommas], options: options)
+    }
+
+    func testWrapCollectionsBeforeFirstWrapsSingleMultilineStringFollowedByChainWithIndentStrings() {
+        let input = #"""
+        let bar = ["""
+            abc
+            """]
+        .joined()
+        """#
+        let output = #"""
+        let bar = [
+            """
+            abc
+            """,
+        ]
+        .joined()
+        """#
+        let options = FormatOptions(wrapCollections: .beforeFirst, indentStrings: true)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent, .trailingCommas], options: options)
+    }
+
+    func testWrapCollectionsBeforeFirstDoesntWrapSingleMultilineStringWithIndentStrings() {
+        let input = #"""
+        let bar = ["""
+            abc
+            """]
+        """#
+        let options = FormatOptions(wrapCollections: .beforeFirst, indentStrings: true)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapCollectionsBeforeFirstDoesntWrapBalancedSingleElement() {
+        let input = """
+        let foo = [Foo(
+            a: 1,
+            b: 2
+        )]
+        let bar = [[
+            1,
+            2,
+        ]]
+        """
+        let options = FormatOptions(wrapCollections: .beforeFirst)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapBalancedSingleArgument() {
+        let input = """
+        functionName({
+            bar()
+        })
+
+        functionName(bar: {
+            baz()
+        })
+
+        functionName(bar.map { baz in
+            baz
+        })
+
+        functionName({ _ in
+            print("baaz")
+        })
+
+        functionName([
+            1,
+            2,
+        ])
+
+        functionName(Bar(
+            a: 1,
+            b: 2
+        ))
+
+        functionName(bar(baaz(
+            bar()
+        )))
+
+        functionName(bar(baaz(
+            bar()
+        ).foo).bar)
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, rule: .wrapArguments, options: options, exclude: [.trailingClosures])
+    }
+
+    func testWrapArgumentsBeforeFirstWrapsSingleArgumentWithUnbalancedClosingParen() {
+        let input = """
+        functionName(bar.baaz
+            .quux)
+            .foo()
+
+        functionName(bar(baaz(
+            bar()
+        ).foo).bar
+            .quux)
+        """
+        let output = """
+        functionName(
+            bar.baaz
+                .quux
+        )
+        .foo()
+
+        functionName(
+            bar(baaz(
+                bar()
+            ).foo).bar
+                .quux
+        )
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options,
+                       exclude: [.wrapMultilineFunctionChains])
+    }
+
+    func testWrapArgumentsBeforeFirstWrapsBalancedSingleArgumentFollowedByIndentedChain() {
+        let input = """
+        functionName(bar({ baaz in
+            print(baaz)
+        }))
+        .bar()
+
+        functionName(bar({ baaz in
+            print(baaz)
+        }.quux()))
+            .bar()
+        """
+        let output = """
+        functionName(bar({ baaz in
+            print(baaz)
+        }))
+        .bar()
+
+        functionName(
+            bar({ baaz in
+                print(baaz)
+            }.quux())
+        )
+        .bar()
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options,
+                       exclude: [.trailingClosures])
+    }
+
+    func testWrapArgumentsBeforeFirstWrapsInnermostSingleArgumentFollowedByChain() {
+        let input = """
+        functionName(bar(baaz
+            .foo.bar))
+        .quux()
+
+        functionName(bar(baaz
+            ? foo
+            : bar))
+        .quux()
+        """
+        let output = """
+        functionName(bar(
+            baaz
+                .foo.bar
+        ))
+        .quux()
+
+        functionName(bar(
+            baaz
+                ? foo
+                : bar
+        ))
+        .quux()
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapBalancedClosureArgumentFollowedByChain() {
+        let input = """
+        functionName(bar { baaz in
+            print(baaz)
+        })
+        .quux()
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstWrapsSingleArgumentToAvoidHangingChainIndent() {
+        let input = """
+        functionName(bar(baaz(
+            bar()
+        ).bar))
+            .foo()
+
+        functionName(bar(
+            baaz()
+        ).quux())
+            .foo()
+
+        functionName(bar.map { baaz in
+            print(baaz)
+        }.filter(x))
+            .quux()
+        """
+        let output = """
+        functionName(
+            bar(baaz(
+                bar()
+            ).bar)
+        )
+        .foo()
+
+        functionName(
+            bar(
+                baaz()
+            ).quux()
+        )
+        .foo()
+
+        functionName(
+            bar.map { baaz in
+                print(baaz)
+            }.filter(x)
+        )
+        .quux()
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options,
+                       exclude: [.wrapMultilineFunctionChains])
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapBalancedSingleArgumentFollowedByMultipleChainedCalls() {
+        let input = """
+        functionName(bar(baaz(
+            bar()
+        ))).a()
+
+        functionName(bar(baaz(
+            bar()
+        ))).a()
+            .b()
+
+        functionName(bar(baaz(
+            bar()
+        )))
+        .a()
+        .b()
+
+        functionName(bar(baaz(
+            bar()
+        ))).a().b()
+            .c()
+            .d()
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, rule: .wrapArguments, options: options,
+                       exclude: [.wrapMultilineFunctionChains])
+    }
+
+    func testWrapArgumentsBeforeFirstWithWrapMultilineFunctionChains() {
+        let input = """
+        functionName(bar(baaz(
+            bar()
+        ))).a()
+            .b()
+
+        functionName(bar(baaz(
+            bar()
+        ))).a().b()
+            .c()
+            .d()
+
+        functionName(bar(baaz(
+            bar()
+        ).x)).a()
+            .b()
+        """
+        let output = """
+        functionName(bar(baaz(
+            bar()
+        )))
+        .a()
+        .b()
+
+        functionName(bar(baaz(
+            bar()
+        )))
+        .a()
+        .b()
+        .c()
+        .d()
+
+        functionName(
+            bar(baaz(
+                bar()
+            ).x)
+        )
+        .a()
+        .b()
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent, .wrapMultilineFunctionChains],
+                       options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleMultilineArgumentWithSameLineClosingParen() {
+        let input = """
+        functionName(state.isLoading
+            ? a
+            : b)
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .sameLine)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstUnwrapsLinebreakAfterArgumentLabel() {
+        let input = """
+        let startDate = Date(timeIntervalSince1970:
+            (earliestStart.timeIntervalSince1970 / slotInterval).rounded(.up) * slotInterval
+        )
+
+        let day = try XCTUnwrap(calendar.date(from:
+            pickerCalendar.dateComponents([.year, .month, .day], from: now)
+        ))
+
+        foo(bar:
+            baaz, quux: 1)
+        """
+        let output = """
+        let startDate = Date(
+            timeIntervalSince1970: (earliestStart.timeIntervalSince1970 / slotInterval).rounded(.up) * slotInterval
+        )
+
+        let day = try XCTUnwrap(calendar.date(
+            from: pickerCalendar.dateComponents([.year, .month, .day], from: now)
+        ))
+
+        foo(
+            bar: baaz,
+            quux: 1
+        )
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, allowPartialWrapping: false)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options,
+                       exclude: [.propertyTypes])
+    }
+
+    func testWrapArgumentsBeforeFirstUnwrapsArgumentLabelEvenIfLineTooLong() {
+        let input = """
+        foo(bar:
+            baaz, quux: 1)
+        """
+        let output = """
+        foo(
+            bar: baaz,
+            quux: 1
+        )
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, maxWidth: 12)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .indent], options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleMultilineExpressionInBareParens() {
+        let input = """
+        guard
+            app.hasText(containingValue: "Expertise") ||
+            (app.hasButton(containingLabel: "Intro") &&
+                app.hasButton(containingLabel: "Qualifications"))
+        else { return }
+
+        return (foo &&
+            bar)
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, allowPartialWrapping: false)
+        testFormatting(for: input, rule: .wrapArguments, options: options,
+                       exclude: [.redundantParens])
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleArgumentWithChainedTrailingClosure() {
+        let input = """
+        NSCompoundPredicate(orPredicateWithSubpredicates: languageLabels(
+            language,
+            alternateName: alternateName
+        ).map {
+            NSPredicate(format: "label ==[c] %@", $0)
+        })
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, allowPartialWrapping: false)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleMultilineClosureArgument() {
+        let input = """
+        foo { [weak self] (bar: Bar
+                .Baaz) in
+            print(bar)
+        }
+        """
+        let options = FormatOptions(wrapParameters: .beforeFirst, closingParenPosition: .balanced, allowPartialWrapping: false)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testWrapArgumentsBeforeFirstDoesntWrapSingleArgumentFollowedByClosingParens() {
+        let input = """
+        .fixed(Elevation(
+            shadows: [.init(color: .gray, offset: .zero)]
+        )
+        )
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, allowPartialWrapping: false)
+        testFormatting(for: input, rule: .wrapArguments, options: options)
+    }
+
+    func testUnwrappedArgumentLabelRewrappedByWrapRuleIfLineTooLong() {
+        let input = """
+        date = Date(timeIntervalSince1970:
+            foo.bar(baaz: baaz, quux: quux)
+        )
+        """
+        let output = """
+        date = Date(
+            timeIntervalSince1970: foo.bar(
+                baaz: baaz,
+                quux: quux
+            )
+        )
+        """
+        let options = FormatOptions(wrapArguments: .beforeFirst, closingParenPosition: .balanced, maxWidth: 40, allowPartialWrapping: false)
+        testFormatting(for: input, [output], rules: [.wrapArguments, .wrap, .indent], options: options)
     }
 }

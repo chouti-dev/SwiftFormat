@@ -488,6 +488,81 @@ extension Formatter {
         return false
     }
 
+    /// Whether the single element in the given argument list or collection spans multiple lines
+    /// and needs to be wrapped onto its own line for the closing paren or bracket to be balanced.
+    /// Elements are left as-is if the last scope opened on the first line closes on the same line
+    /// as the closing paren, like `foo(bar(` / `))` or `foo({` / `})`.
+    func shouldWrapSingleMultilineElement(startOfScope i: Int, endOfScope: Int) -> Bool {
+        switch tokens[i] {
+        case .startOfScope("("):
+            // Don't wrap bare parens like `(a && b)` or closure arguments, only calls and parameter lists
+            guard let prevToken = last(.nonSpaceOrCommentOrLinebreak, before: i),
+                  prevToken.isIdentifier || prevToken == .keyword("init") || prevToken.isEndOfScope
+                  || prevToken == .operator("?", .postfix) || prevToken == .operator("!", .postfix),
+                  !isInClosureArguments(at: i)
+            else { return false }
+            let mode = isParameterList(at: i) && options.wrapParameters != .default
+                ? options.wrapParameters : options.wrapArguments
+            let closingParenPosition = isFunctionCall(at: i) && options.callSiteClosingParenPosition != .default
+                ? options.callSiteClosingParenPosition : options.closingParenPosition
+            guard mode == .beforeFirst, closingParenPosition == .balanced else { return false }
+        case .startOfScope("["):
+            guard options.wrapCollections == .beforeFirst else { return false }
+        default:
+            return false
+        }
+
+        guard !onSameLine(i, endOfScope),
+              index(of: .delimiter(","), in: i + 1 ..< endOfScope) == nil
+        else { return false }
+
+        // Find the last scope opened on the first line
+        guard let lastTokenOnLine = index(of: .nonSpaceOrComment, before: endOfLine(at: i)),
+              var lastScopeOnLine = lastIndex(of: .startOfScope, in: i + 1 ..< lastTokenOnLine + 1),
+              var endOfLastScopeOnLine = self.endOfScope(at: lastScopeOnLine) else { return true }
+
+        // Follow lines that start by closing the previous scope and end by opening a new one,
+        // like `foo(bar(` / `).map {` / `})`
+        while !onSameLine(endOfLastScopeOnLine, endOfScope),
+              tokens[endOfLastScopeOnLine + 1 ..< endOfScope].contains(where: {
+                  !$0.isSpaceOrLinebreak && !$0.isEndOfScope
+              })
+        {
+            guard startOfLine(at: endOfLastScopeOnLine, excludingIndent: true) == endOfLastScopeOnLine,
+                  let lastTokenOnLine = index(of: .nonSpaceOrComment, before: endOfLine(at: endOfLastScopeOnLine)),
+                  let nextScope = lastIndex(of: .startOfScope, in: endOfLastScopeOnLine + 1 ..< lastTokenOnLine + 1),
+                  let endOfNextScope = self.endOfScope(at: nextScope) else { return true }
+            lastScopeOnLine = nextScope
+            endOfLastScopeOnLine = endOfNextScope
+        }
+
+        guard let nextIndex = index(of: .nonSpaceOrCommentOrLinebreak, after: endOfScope),
+              tokens[nextIndex] == .operator(".", .infix)
+        else { return false }
+
+        // An indented multiline string doesn't balance the closing paren, so wrap it
+        // if the call is followed by a chained call
+        if tokens[lastScopeOnLine] == .startOfScope("\"\"\""), options.indentStrings {
+            return true
+        }
+
+        // If the last scope on the first line will itself be wrapped, its closing paren
+        // will begin the closing line, like `foo(bar(baaz` / `.quux))` becoming `foo(bar(` / `))`
+        let startOfClosingLine: Int
+        if shouldWrapSingleMultilineElement(startOfScope: lastScopeOnLine, endOfScope: endOfLastScopeOnLine) {
+            startOfClosingLine = endOfLastScopeOnLine
+        } else {
+            startOfClosingLine = startOfLine(at: endOfScope)
+        }
+
+        // A chained call on the line after the closing paren is only kept at the same indent as
+        // the call if the closing line consists solely of closing scopes, like `}))` but not `}.bar())`
+        return !onSameLine(endOfScope, nextIndex)
+            && tokens[startOfClosingLine ..< endOfScope].contains(where: {
+                !$0.isSpaceOrComment && !$0.isEndOfScope
+            })
+    }
+
     /// Shared wrap implementation
     func wrapCollectionsAndArguments(completePartialWrapping: Bool, wrapSingleArguments: Bool) {
         let maxWidth = options.maxWidth
@@ -542,6 +617,27 @@ extension Formatter {
                         endOfScope += linebreakAndIndent.count
                     }
                 }
+            }
+        }
+
+        func keepArgumentLabelsOnSameLineAsValue(startOfScope i: Int, endOfScope: inout Int) {
+            guard tokens[i] == .startOfScope("(") else { return }
+            var endIndex = endOfScope
+            while let colonIndex = self.lastIndex(of: .delimiter(":"), in: i + 1 ..< endIndex) {
+                endIndex = colonIndex
+                guard startOfScope(at: colonIndex) == i,
+                      let labelIndex = index(of: .nonSpaceOrCommentOrLinebreak, before: colonIndex),
+                      tokens[labelIndex].isIdentifierOrKeyword, onSameLine(labelIndex, colonIndex),
+                      let prevIndex = index(of: .nonSpaceOrCommentOrLinebreak, before: labelIndex),
+                      prevIndex == i || tokens[prevIndex] == .delimiter(","),
+                      let linebreakIndex = index(of: .nonSpace, after: colonIndex),
+                      tokens[linebreakIndex].isLinebreak,
+                      let valueIndex = index(of: .nonSpaceOrLinebreak, after: linebreakIndex),
+                      !tokens[valueIndex].isComment, !tokens[valueIndex].isEndOfScope
+                else { continue }
+                let range = colonIndex + 1 ..< valueIndex
+                replaceTokens(in: range, with: .space(" "))
+                endOfScope -= range.count - 1
             }
         }
 
@@ -613,6 +709,8 @@ extension Formatter {
 
             keepParameterLabelsOnSameLine(startOfScope: i,
                                           endOfScope: &endOfScope)
+            keepArgumentLabelsOnSameLineAsValue(startOfScope: i,
+                                                endOfScope: &endOfScope)
 
             let closingParenOnSameLine: Bool
             if isFunctionCall(at: i) {
@@ -664,6 +762,7 @@ extension Formatter {
             // issues with an open paren being wrapped unnecessarily and sitting on its own line in
             // cases like long closure types in parens.
             let insertLinebreakAfterOpeningParen = self.index(of: .delimiter(","), after: i) != nil
+                || shouldWrapSingleMultilineElement(startOfScope: i, endOfScope: endOfScope)
                 || (maxWidth > 0 && lineLength(at: endOfLine(at: i)) > maxWidth)
                 || listWrapThreshold.map { lineLength(at: endOfLine(at: i)) > $0 } ?? false
 
@@ -804,6 +903,9 @@ extension Formatter {
             }
         }
 
+        // -- wrapwhereclause, wrapgenericrequirements
+        wrapGenericWhereClauses()
+
         // --wrapternary
         forEach(.operator("?", .infix)) { conditionIndex, _ in
             guard options.wrapTernaryOperators != .default,
@@ -882,7 +984,8 @@ extension Formatter {
                 // Don't wrap color/image literals due to Xcode bug
                 guard let prevToken = self.token(at: i - 1),
                       prevToken != .keyword("#colorLiteral"),
-                      prevToken != .keyword("#imageLiteral")
+                      prevToken != .keyword("#imageLiteral"),
+                      !isInConditionalCompilationDirective(at: i)
                 else {
                     return
                 }
@@ -934,7 +1037,11 @@ extension Formatter {
             }
 
             if completePartialWrapping,
-               let firstLinebreakIndex = index(of: .linebreak, in: i + 1 ..< endOfScope)
+               shouldWrapSingleMultilineElement(startOfScope: i, endOfScope: endOfScope)
+            {
+                wrapArgumentsBeforeFirst(startOfScope: i, endOfScope: endOfScope, allowGrouping: false)
+            } else if completePartialWrapping,
+                      let firstLinebreakIndex = index(of: .linebreak, in: i + 1 ..< endOfScope)
             {
                 switch mode {
                 case .beforeFirst:
@@ -1057,7 +1164,8 @@ extension Formatter {
             wrapConditionSeparators(after: index, endToken: endOfConditionsToken)
 
             // Line breaks inside a clause do not make the conditions themselves wrapped.
-            guard let endIndex = self.index(of: endOfConditionsToken, after: index),
+            // The edits below shift tokens, so endIndex must be kept in step with them.
+            guard var endIndex = self.index(of: endOfConditionsToken, after: index),
                   let nextTokenIndex = self.index(of: .nonSpaceOrLinebreak, after: index),
                   conditionsAreWrapped(after: index, before: endIndex)
             else { return }
@@ -1070,6 +1178,7 @@ extension Formatter {
                 // is on the same line as the control flow keyword
                 if onSameLine(index, nextTokenIndex) {
                     insertLinebreak(at: index + 1)
+                    endIndex += 1
                 }
                 // Re-indent lines
                 let keywordIndent = currentIndentForLine(at: index)
@@ -1077,9 +1186,9 @@ extension Formatter {
                 let indent = keywordIndent + options.indent
                 while let index = linebreakIndex, index < endIndex {
                     if self.index(of: .nonSpaceOrLinebreak, after: index) == endIndex {
-                        insertSpace(keywordIndent, at: index + 1)
+                        endIndex += insertSpace(keywordIndent, at: index + 1)
                     } else {
-                        insertSpace(indent, at: index + 1)
+                        endIndex += insertSpace(indent, at: index + 1)
                     }
                     linebreakIndex = self.index(of: .linebreak, after: index)
                 }
@@ -1090,18 +1199,19 @@ extension Formatter {
                    let linebreakIndex = self.index(of: .linebreak, in: index ..< nextTokenIndex)
                 {
                     removeToken(at: linebreakIndex)
+                    endIndex -= 1
                 }
                 // Make sure there is exactly one space after control flow keyword
-                insertSpace(" ", at: index + 1)
+                endIndex += insertSpace(" ", at: index + 1)
                 // Re-indent lines
                 let keywordIndent = currentIndentForLine(at: index)
                 var lastIndex = index + 1
                 let indent = spaceEquivalentToTokens(from: startOfLine(at: index), upTo: index) + indent
                 while let index = self.index(of: .linebreak, after: lastIndex), index < endIndex {
                     if self.index(of: .nonSpaceOrLinebreak, after: index) == endIndex {
-                        insertSpace(keywordIndent, at: index + 1)
+                        endIndex += insertSpace(keywordIndent, at: index + 1)
                     } else {
-                        insertSpace(indent, at: index + 1)
+                        endIndex += insertSpace(indent, at: index + 1)
                     }
                     lastIndex = index
                 }
@@ -1168,6 +1278,106 @@ extension Formatter {
         }
     }
 
+    /// Wraps each declaration's generic `where` clause, following the
+    /// `--wrap-where-clause` and `--wrap-generic-requirements` options.
+    func wrapGenericWhereClauses() {
+        let whereMode = options.wrapWhereClause
+        let requirementsMode = options.wrapGenericRequirements
+        let wrapsRequirements = requirementsMode == .beforeFirst || requirementsMode == .afterFirst
+        guard whereMode != .preserve || wrapsRequirements else { return }
+
+        let wrapThreshold = options.listWrapThreshold ?? options.maxWidth
+        func isOverWidth(_ length: Int) -> Bool {
+            wrapThreshold > 0 && length > wrapThreshold
+        }
+
+        func isFirstOnLine(_ index: Int) -> Bool {
+            last(.nonSpaceOrComment, before: index)?.isLinebreak == true
+        }
+
+        // Moves the token at the given index onto a new line. Returns the difference in tokens.
+        func wrapLine(before index: Int, indent: String) -> Int {
+            insertSpace(indent, at: index)
+            insertLinebreak(at: index)
+            // Remove the space now orphaned at the end of the previous line
+            guard tokens[index - 1].isSpace else { return 2 }
+            removeToken(at: index - 1)
+            return 1
+        }
+
+        parseDeclarations().forEachRecursiveDeclaration { declaration in
+            guard var whereIndex = genericWhereClauseIndex(of: declaration) else { return }
+
+            let genericTypes = parseGenericTypes(from: whereIndex).types
+            var requirementIndices = genericTypes.flatMap(\.conformances).map(\.sourceRange.lowerBound).sorted()
+            guard let lastRequirementIndex = requirementIndices.last else { return }
+
+            let indent = currentIndentForLine(at: declaration.keywordIndex) + options.indent
+
+            // `where` moves to its own line before the requirements are wrapped,
+            // since the requirements may then fit on the same line as `where`.
+            if whereMode == .ifMultiline, !isFirstOnLine(whereIndex),
+               !onSameLine(declaration.keywordIndex, lastRequirementIndex) || isOverWidth(lineLength(at: whereIndex))
+            {
+                let delta = wrapLine(before: whereIndex, indent: indent)
+                whereIndex += delta
+                requirementIndices = requirementIndices.map { $0 + delta }
+            }
+
+            if wrapsRequirements, let firstRequirementIndex = requirementIndices.first {
+                var isClauseOverWidth = ([whereIndex] + requirementIndices).contains { isOverWidth(lineLength(at: $0)) }
+
+                // `where` can only move back to the previous line if the requirements wrap
+                if whereMode == .never, isFirstOnLine(whereIndex),
+                   let previousIndex = index(of: .nonSpaceOrCommentOrLinebreak, before: whereIndex),
+                   isOverWidth(lineLength(at: previousIndex) + 1 + lineLength(from: whereIndex, upTo: endOfLine(at: whereIndex)))
+                {
+                    isClauseOverWidth = true
+                }
+
+                // Requirements that already share wrapped lines stay grouped, like partially wrapped arguments
+                let isFirstRequirementWrapped = isFirstOnLine(firstRequirementIndex)
+                let keepsGrouping = options.allowPartialWrapping && !isClauseOverWidth
+                    && (requirementsMode == .afterFirst || isFirstRequirementWrapped)
+
+                // Wrap if the clause is over the width limit, or if it is already
+                // wrapped in some way so that it ends up wrapped consistently.
+                if isClauseOverWidth || requirementIndices.contains(where: isFirstOnLine), !keepsGrouping {
+                    // Work backwards so the remaining requirement indices stay valid
+                    let indicesToWrap = requirementsMode == .beforeFirst ? requirementIndices : Array(requirementIndices.dropFirst())
+                    for requirementIndex in indicesToWrap.reversed() where !isFirstOnLine(requirementIndex) {
+                        _ = wrapLine(before: requirementIndex, indent: indent)
+                    }
+                }
+
+                // With `afterFirst`, the first requirement stays on the same line as `where`
+                if requirementsMode == .afterFirst, isFirstRequirementWrapped {
+                    unwrapLine(before: firstRequirementIndex, preservingComments: true)
+                }
+            }
+
+            // `where` moves back after the requirements are wrapped, since it may only fit then
+            if whereMode == .never, isFirstOnLine(whereIndex) {
+                unwrapLine(before: whereIndex, preservingComments: true)
+            }
+        }
+    }
+
+    /// The index of the `where` keyword starting the given declaration's generic where clause, if it has one
+    func genericWhereClauseIndex(of declaration: Declaration) -> Int? {
+        let keywordIndex = declaration.keywordIndex
+        if tokens[keywordIndex].isFunctionDeclarationKeyword {
+            return parseFunctionDeclaration(keywordIndex: keywordIndex)?.whereClauseRange?.lowerBound
+        }
+        if let typeDeclaration = declaration.asTypeDeclaration {
+            return index(of: .keyword("where"), in: keywordIndex ..< typeDeclaration.openBraceIndex)
+        }
+        if declaration.keyword == "associatedtype" {
+            return index(of: .keyword("where"), in: keywordIndex ... declaration.range.upperBound)
+        }
+        return nil
+    }
+
     /// Returns the index where the `wrap` rule should add the next linebreak in the line at the selected index.
     ///
     /// If the line does not need to be wrapped, this will return `nil`.
@@ -1186,7 +1396,7 @@ extension Formatter {
         var lastBreakPointPriority = Int.min
 
         let maxWidth = options.maxWidth
-        guard maxWidth > 0 else { return nil }
+        guard maxWidth > 0, !isInConditionalCompilationDirective(at: index) else { return nil }
 
         let endIndex = endOfLine(at: index)
         var remainingWidth = maxWidth - lineLength
@@ -1525,6 +1735,15 @@ extension Formatter {
             return
         }
 
+        // A closure capture list isn't an expression, so the keyword can't be moved in front of it.
+        // This doesn't use `isStartOfClosure`, which misses a trailing closure after a macro.
+        if tokens[scopeStart] == .startOfScope("["),
+           let closureStart = index(of: .startOfScope("{"), before: scopeStart),
+           parseClosureArguments(at: closureStart)?.captureListRange?.lowerBound == scopeStart
+        {
+            return
+        }
+
         var insertIndex = scopeStart
         loop: while let i = index(of: .nonSpaceOrComment, before: insertIndex) {
             let prevToken = tokens[insertIndex]
@@ -1677,8 +1896,7 @@ extension Formatter {
     func conditionalBranches(at index: Int) -> [ConditionalBranch]? {
         switch tokens[index] {
         case .keyword("await"):
-            // Skip over any `try`, `try?`, `try!`, or `await` token,
-            // which are valid before an if/switch expression.
+            // Skip leading effect keywords when locating the conditional branches.
             if let nextToken = self.index(of: .nonSpaceOrCommentOrLinebreak, after: index) {
                 return conditionalBranches(at: nextToken)
             }
@@ -2340,6 +2558,12 @@ extension Formatter {
             }
 
             if constraints.isEmpty {
+                // Constraints on an associated type (e.g. `T.Value == Foo`) don't
+                // constrain `T` itself to `Foo`, and can't be expressed without a protocol
+                if concreteTypes.contains(where: { $0.typeName.contains(".") }) {
+                    return nil
+                }
+
                 // If we have no constraints but exactly one concrete type (e.g. `== String`)
                 // then we can just substitute for that type. This sort of generic same-type
                 // requirement (`func foo<T>(_ t: T) where T == Foo`) is actually no longer
@@ -3175,7 +3399,7 @@ extension Formatter {
                         fallthrough
                     }
                 case .keyword where token.isMacro, .identifier:
-                    guard isEnabled(at: index) && !isTypeRoot else {
+                    guard isEnabled(at: index), !isTypeRoot else {
                         break
                     }
                     if explicitSelf == .insert {

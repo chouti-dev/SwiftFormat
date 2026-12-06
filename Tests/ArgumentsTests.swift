@@ -1093,6 +1093,28 @@ final class ArgumentsTests: XCTestCase {
         XCTAssertEqual(paths, ["/dir/foo bar", "/dir/baz"])
     }
 
+    func testParseTimeoutOption() throws {
+        let options = try Options(["timeout": "2.5"], in: "")
+        XCTAssertEqual(options.formatOptions?.timeout, 2.5)
+    }
+
+    func testParseInvalidTimeoutOptionThrows() {
+        for value in ["0", "-1", "foo", "inf"] {
+            XCTAssertThrowsError(try Options(["timeout": value], in: ""), value)
+        }
+    }
+
+    func testParseTimeoutOptionFromConfigFile() throws {
+        let args = try parseConfigFile(Data("--timeout 5".utf8))
+        XCTAssertEqual(try Options(args.first ?? [:], in: "").formatOptions?.timeout, 5)
+    }
+
+    func testSerializeLargeTimeoutOption() throws {
+        let options = try Options(["timeout": "1e20"], in: "")
+        let timeoutArgument = try XCTUnwrap(argumentsFor(options, excludingDefaults: true)["timeout"])
+        XCTAssertEqual(Double(timeoutArgument), 1e20)
+    }
+
     func testParseDeprecatedOption() throws {
         let options = try Options(["ranges": "nospace"], in: "")
         XCTAssertEqual(options.formatOptions?.spaceAroundRangeOperators, .remove)
@@ -1307,6 +1329,23 @@ final class ArgumentsTests: XCTestCase {
 
         // This is the solution to the aforementioned bug
         XCTAssertEqual(warningsForArguments(arguments, ignoreUnusedOptions: true), [])
+    }
+
+    func testUnknownEnabledRuleDoesntSuppressUnusedOptionWarning() {
+        let warnings = unusedOptionWarnings(for: [
+            "disable": "sortImports",
+            "import-grouping": "testable-bottom",
+        ], enabledRules: ["notARule"])
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssert((warnings.first ?? "").contains("option has no effect"))
+    }
+
+    func testNoUnusedOptionWarningsForInvalidRules() {
+        let warnings = unusedOptionWarnings(for: [
+            "rules": "notARule",
+            "import-grouping": "testable-bottom",
+        ])
+        XCTAssertEqual(warnings, [])
     }
 
     // MARK: header creation date filters
