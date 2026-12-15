@@ -20,8 +20,46 @@ permissions:
   contents: write
 
 jobs:
+  # the check runs on linux so days without a new upstream release never wait for a macOS runner.
+  check:
+    name: Check upstream
+    runs-on: ubuntu-latest
+    outputs:
+      upstream_tag: ${{ steps.check.outputs.upstream_tag }}
+      needs_release: ${{ steps.check.outputs.needs_release }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check upstream
+        id: check
+        env:
+          UPSTREAM_TAG: ${{ github.event.inputs.upstream_version }}
+        run: |
+          chmod +x Scripts/chouti-sync-upstream.sh
+          args=(--check)
+          if [[ -n "$UPSTREAM_TAG" ]]; then
+            args+=(--upstream-tag "$UPSTREAM_TAG")
+          fi
+          ./Scripts/chouti-sync-upstream.sh "${args[@]}"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## Upstream Sync"
+            echo ""
+            echo "| Setting | Value |"
+            echo "| --- | --- |"
+            echo "| Upstream version | \`${{ steps.check.outputs.upstream_tag || 'unknown' }}\` |"
+            echo "| Release needed | \`${{ steps.check.outputs.needs_release || 'unknown' }}\` |"
+            echo "| Trigger | \`${{ github.event_name }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   sync:
     name: Sync upstream
+    needs: check
+    if: needs.check.outputs.needs_release == 'true'
     runs-on: macos-latest
     steps:
       - name: Require release token
@@ -40,26 +78,10 @@ jobs:
 
       - name: Sync upstream
         env:
-          UPSTREAM_TAG: ${{ github.event.inputs.upstream_version }}
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
           GH_TOKEN: ${{ secrets.CHOUTI_RELEASE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.CHOUTI_RELEASE_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           chmod +x Scripts/chouti-sync-upstream.sh
-          args=()
-          if [[ -n "$UPSTREAM_TAG" ]]; then
-            args+=(--upstream-tag "$UPSTREAM_TAG")
-          fi
-          ./Scripts/chouti-sync-upstream.sh "${args[@]}"
-
-      - name: Job summary
-        if: always()
-        run: |
-          {
-            echo "## Upstream Sync"
-            echo ""
-            echo "| Setting | Value |"
-            echo "| --- | --- |"
-            echo "| Upstream version | \`${{ github.event.inputs.upstream_version || 'latest' }}\` |"
-            echo "| Trigger | \`${{ github.event_name }}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          ./Scripts/chouti-sync-upstream.sh --upstream-tag "$UPSTREAM_TAG"

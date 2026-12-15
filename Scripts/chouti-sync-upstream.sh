@@ -4,7 +4,7 @@
 # Used by .github/workflows/sync-upstream.yml
 #
 # Usage:
-#   ./Scripts/chouti-sync-upstream.sh [--upstream-tag VERSION]
+#   ./Scripts/chouti-sync-upstream.sh [--upstream-tag VERSION] [--check]
 #
 # Environment:
 #   UPSTREAM_REPO     default: nicklockwood/SwiftFormat
@@ -18,6 +18,7 @@ set -euo pipefail
 UPSTREAM_REPO="${UPSTREAM_REPO:-nicklockwood/SwiftFormat}"
 TARGET_BRANCH="${TARGET_BRANCH:-master}"
 CHOUTI_SHELL_REPO="${CHOUTI_SHELL_REPO:-https://github.com/honghaoz/chouti-shell.git}"
+UPSTREAM_URL="https://github.com/${UPSTREAM_REPO}.git"
 
 usage() {
     cat <<'EOF'
@@ -25,6 +26,7 @@ Usage: chouti-sync-upstream.sh [options]
 
 Options:
   --upstream-tag TAG     Merge this upstream tag instead of the latest semver tag.
+  --check                Only resolve the upstream tag and whether it needs a release.
   -h, --help             Show this help.
 
 Environment:
@@ -37,6 +39,10 @@ while [[ $# -gt 0 ]]; do
         --upstream-tag)
             UPSTREAM_TAG="${2:?--upstream-tag requires a value}"
             shift 2
+            ;;
+        --check)
+            CHECK_ONLY=true
+            shift
             ;;
         -h | --help)
             usage
@@ -75,8 +81,8 @@ ensure_path() {
 
 verify_upstream() {
     log "Verifying upstream repository $UPSTREAM_REPO"
-    git ls-remote "https://github.com/${UPSTREAM_REPO}.git" HEAD >/dev/null 2>&1 \
-        || fail "Cannot reach upstream https://github.com/${UPSTREAM_REPO}.git"
+    git ls-remote "$UPSTREAM_URL" HEAD >/dev/null 2>&1 \
+        || fail "Cannot reach upstream $UPSTREAM_URL"
 }
 
 configure_git() {
@@ -89,9 +95,9 @@ configure_git() {
 fetch_upstream() {
     log "Fetching upstream tags"
     if git remote get-url upstream >/dev/null 2>&1; then
-        git remote set-url upstream "https://github.com/${UPSTREAM_REPO}.git"
+        git remote set-url upstream "$UPSTREAM_URL"
     else
-        git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+        git remote add upstream "$UPSTREAM_URL"
     fi
     # Upstream tags are authoritative for version merges.
     git fetch upstream --tags --force
@@ -105,14 +111,14 @@ fetch_upstream() {
 resolve_upstream_tag() {
     if [[ -n "${UPSTREAM_TAG:-}" ]]; then
         log "Using upstream tag from argument: $UPSTREAM_TAG"
-        git rev-parse "refs/tags/${UPSTREAM_TAG}^{commit}" >/dev/null 2>&1 \
+        git ls-remote --exit-code --tags "$UPSTREAM_URL" "refs/tags/${UPSTREAM_TAG}" >/dev/null 2>&1 \
             || fail "Upstream tag not found: $UPSTREAM_TAG"
         echo "$UPSTREAM_TAG"
         return
     fi
 
     local tag
-    tag="$(git ls-remote --tags upstream | sed 's/.*refs\/tags\///; s/\^{}//' | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -Vr | head -n 1)"
+    tag="$(git ls-remote --tags "$UPSTREAM_URL" | sed 's/.*refs\/tags\///; s/\^{}//' | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -Vr | head -n 1)"
     [[ -n "$tag" ]] || fail "Could not determine latest upstream semver tag"
     log "Latest upstream semver tag: $tag"
     echo "$tag"
@@ -151,11 +157,13 @@ build_products() {
 
 write_github_output() {
     local upstream_tag="$1"
+    local needs_release="$2"
     local chouti_tag="${upstream_tag}-chouti"
     if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
         {
             echo "upstream_tag=$upstream_tag"
             echo "chouti_tag=$chouti_tag"
+            echo "needs_release=$needs_release"
         } >>"$GITHUB_OUTPUT"
     fi
 }
@@ -210,6 +218,20 @@ publish_release() {
     fi
 }
 
+check() {
+    verify_upstream
+
+    local upstream_tag
+    upstream_tag="$(resolve_upstream_tag)"
+
+    if chouti_tag_already_published "$upstream_tag"; then
+        write_github_output "$upstream_tag" false
+    else
+        log "Fork release tag missing: ${upstream_tag}-chouti (release needed)"
+        write_github_output "$upstream_tag" true
+    fi
+}
+
 main() {
     install_chouti_shell
     ensure_path
@@ -219,7 +241,6 @@ main() {
 
     local upstream_tag
     upstream_tag="$(resolve_upstream_tag)"
-    write_github_output "$upstream_tag"
 
     if chouti_tag_already_published "$upstream_tag"; then
         exit 0
@@ -232,4 +253,8 @@ main() {
     log "Published release ${upstream_tag}-chouti"
 }
 
-main
+if [[ "${CHECK_ONLY:-}" == true ]]; then
+    check
+else
+    main
+fi
